@@ -30,6 +30,7 @@ with tab1:
         if isinstance(data.columns, pd.MultiIndex):
             data.columns = data.columns.get_level_values(0)
 
+        # Moving Averages
         data["MA5"] = data["Close"].rolling(5).mean()
         data["MA20"] = data["Close"].rolling(20).mean()
         data["MA50"] = data["Close"].rolling(50).mean()
@@ -47,23 +48,7 @@ with tab1:
         else:
             trend = "Mixed Trend"
 
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Latest Date", data.index[-1].strftime("%Y-%m-%d"))
-        col2.metric("Current Price", f"${current_price:.2f}")
-        col3.metric("20-Day MA", f"${ma20:.2f}")
-        col4.metric("Identified Trend", trend)
-
-        fig1, ax1 = plt.subplots(figsize=(12, 5))
-        ax1.plot(data["Close"], label="Price")
-        ax1.plot(data["MA5"], label="MA5")
-        ax1.plot(data["MA20"], label="MA20")
-        ax1.plot(data["MA50"], label="MA50")
-        ax1.plot(data["MA100"], label="MA100")
-        ax1.legend()
-        ax1.set_title(f"{ticker} Moving Averages vs Price")
-        st.pyplot(fig1)
-
-        st.subheader("Historical RSI (14-Day) & Annualized Volatility")
+        # Historical RSI & Volatility (downloaded before signal evaluation)
         hist_data = yf.download(
             ticker, start="2022-01-01", auto_adjust=True, progress=False
         )
@@ -72,6 +57,7 @@ with tab1:
 
         price = hist_data["Close"].squeeze()
 
+        # 14-day RSI (Wilder's method)
         delta = price.diff()
         gain = delta.clip(lower=0)
         loss = -delta.clip(upper=0)
@@ -104,6 +90,49 @@ with tab1:
         else:
             rsi_status = "Neutral"
 
+        # ------------------------------------------
+        # BUY / SELL / HOLD SIGNAL SECTION
+        # ------------------------------------------
+        st.subheader("Trading Signal Recommendation")
+
+        if (trend == "Strong Uptrend" and latest_rsi < 70) or latest_rsi < 30:
+            signal = "BUY"
+            reason = (
+                f"Bullish alignment: Trend is **{trend}** and 14-day RSI is **{latest_rsi:.2f}** ({rsi_status})."
+            )
+            st.success(f"### Signal: {signal}\n{reason}")
+        elif (trend == "Strong Downtrend" and latest_rsi > 30) or latest_rsi > 70:
+            signal = "SELL"
+            reason = (
+                f"Bearish alignment: Trend is **{trend}** and 14-day RSI is **{latest_rsi:.2f}** ({rsi_status})."
+            )
+            st.error(f"### Signal: {signal}\n{reason}")
+        else:
+            signal = "HOLD"
+            reason = (
+                f"Wait for confirmation: Trend is **{trend}** and 14-day RSI is **{latest_rsi:.2f}** ({rsi_status})."
+            )
+            st.warning(f"### Signal: {signal}\n{reason}")
+
+        # Display Price & Trend Metrics
+        col1, col2, col3, col4 = st.columns(4)
+        col1.metric("Latest Date", data.index[-1].strftime("%Y-%m-%d"))
+        col2.metric("Current Price", f"${current_price:.2f}")
+        col3.metric("20-Day MA", f"${ma20:.2f}")
+        col4.metric("Identified Trend", trend)
+
+        fig1, ax1 = plt.subplots(figsize=(12, 5))
+        ax1.plot(data["Close"], label="Price")
+        ax1.plot(data["MA5"], label="MA5")
+        ax1.plot(data["MA20"], label="MA20")
+        ax1.plot(data["MA50"], label="MA50")
+        ax1.plot(data["MA100"], label="MA100")
+        ax1.legend()
+        ax1.set_title(f"{ticker} Moving Averages vs Price")
+        st.pyplot(fig1)
+
+        # Display RSI & Volatility Metrics
+        st.subheader("Historical RSI (14-Day) & Annualized Volatility")
         daily_returns = price.pct_change()
         rolling_std = daily_returns.rolling(window=20).std()
         annualized_volatility = rolling_std * np.sqrt(252)
@@ -156,13 +185,13 @@ with tab2:
     st.sidebar.markdown("---")
     st.sidebar.header("Part 2: Portfolio Settings")
     tickers_input = st.sidebar.text_input(
-        "Portfolio Tickers (comma-separated)", value="AMZN, BAC, MO, GOOG, AAPL"
+        "Portfolio Tickers (comma-separated)", value="BAC, AAPL, MSFT, JPM"
     )
     weights_input = st.sidebar.text_input(
-        "Portfolio Weights (comma-separated)", value="0.25, 0.15, 0.10, 0.20, 0.30"
+        "Portfolio Weights (comma-separated)", value="0.25, 0.25, 0.25, 0.25"
     )
     start_date = st.sidebar.date_input(
-        "Portfolio Start Date", value=pd.to_datetime("2025-12-10")
+        "Portfolio Start Date", value=pd.to_datetime("2024-01-01")
     )
     initial_investment = st.sidebar.number_input(
         "Initial Investment ($)", min_value=100, value=10000, step=500
@@ -240,12 +269,28 @@ with tab2:
             st.pyplot(fig_p2)
 
         with col_right:
-            st.subheader("Individual Stock Performance")
+            st.subheader("Individual Stock Performance & Signals")
             indiv_total_ret = (port_prices.iloc[-1] / port_prices.iloc[0] - 1) * 100
             indiv_ann_vol = port_daily_returns.std() * np.sqrt(252) * 100
+
+            # Generate MA-based Buy/Sell/Hold signal for each stock in portfolio
+            signals = []
+            for t in tickers_list:
+                s_close = port_prices[t]
+                s_ma20 = s_close.rolling(20).mean().iloc[-1]
+                s_ma50 = s_close.rolling(50).mean().iloc[-1]
+                s_curr = s_close.iloc[-1]
+                if s_curr > s_ma20 > s_ma50:
+                    signals.append("BUY")
+                elif s_curr < s_ma20 < s_ma50:
+                    signals.append("SELL")
+                else:
+                    signals.append("HOLD")
+
             summary_df = pd.DataFrame({
                 "Weight (%)": (weights * 100).round(1),
                 "Total Return (%)": indiv_total_ret.round(2),
                 "Annualized Vol (%)": indiv_ann_vol.round(2),
+                "Signal": signals,
             })
             st.dataframe(summary_df, use_container_width=True)
