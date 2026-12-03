@@ -5,13 +5,14 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 
-st.set_page_config(page_title="Stock & Portfolio Dashboard", layout="wide")
-st.title("Stock Trend Analysis and Portfolio Performance Dashboard")
+st.set_page_config(page_title="Stock, Portfolio & ETF Dashboard", layout="wide")
+st.title("Stock Trend Analysis, Portfolio & ETF Screener Dashboard")
 
-tab1, tab2, tab3 = st.tabs([
+tab1, tab2, tab3, tab4 = st.tabs([
     "Part 1: Individual Stock Analysis",
     "Part 2: Portfolio Performance",
-    "Part 3: Top 250 Market Screener",
+    "Part 3: Top 250 Stocks Screener",
+    "Part 4: Notable ETFs Screener",
 ])
 
 # Top 250 S&P 500 Stocks (by market cap / liquidity)
@@ -43,6 +44,81 @@ TOP_250_TICKERS = [
     "ROK", "VMC", "MLM", "ETR", "WEC", "ON", "FICO", "NUE", "DAL", "TRGP"
 ]
 
+# Notable ETFs across Broad Index, Tech/Growth, Sector SPDRs, Dividends, Bonds, Commodities & International
+NOTABLE_ETFS = {
+    # Broad Market & Index
+    "SPY": "SPDR S&P 500 ETF",
+    "VOO": "Vanguard S&P 500 ETF",
+    "IVV": "iShares Core S&P 500 ETF",
+    "VTI": "Vanguard Total Stock Market ETF",
+    "QQQ": "Invesco QQQ Trust (Nasdaq-100)",
+    "QQQM": "Invesco NASDAQ 100 ETF",
+    "DIA": "SPDR Dow Jones Industrial Average ETF",
+    "IWM": "iShares Russell 2000 Small-Cap ETF",
+    "RSP": "Invesco S&P 500 Equal Weight ETF",
+    "VT": "Vanguard Total World Stock ETF",
+    # Growth, Value & Dividends
+    "VUG": "Vanguard Growth ETF",
+    "VTV": "Vanguard Value ETF",
+    "VONG": "Vanguard Russell 1000 Growth ETF",
+    "MGK": "Vanguard Mega Cap Growth ETF",
+    "SCHD": "Schwab U.S. Dividend Equity ETF",
+    "VIG": "Vanguard Dividend Appreciation ETF",
+    "VYM": "Vanguard High Dividend Yield ETF",
+    "JEPI": "JPMorgan Equity Premium Income ETF",
+    "JEPQ": "JPMorgan Nasdaq Equity Premium Income ETF",
+    "QUAL": "iShares MSCI USA Quality Factor ETF",
+    "MTUM": "iShares MSCI USA Momentum Factor ETF",
+    "USMV": "iShares MSCI USA Min Vol Factor ETF",
+    # Tech, AI & Semiconductors
+    "VGT": "Vanguard Information Technology ETF",
+    "XLK": "Technology Select Sector SPDR",
+    "SMH": "VanEck Semiconductor ETF",
+    "SOXX": "iShares Semiconductor ETF",
+    "ARKK": "ARK Innovation ETF",
+    "IGV": "iShares Expanded Tech-Software ETF",
+    "CIBR": "First Trust NASDAQ Cybersecurity ETF",
+    # U.S. Sector SPDRs
+    "XLF": "Financial Select Sector SPDR",
+    "XLV": "Health Care Select Sector SPDR",
+    "XLE": "Energy Select Sector SPDR",
+    "XLI": "Industrial Select Sector SPDR",
+    "XLY": "Consumer Discretionary Select SPDR",
+    "XLP": "Consumer Staples Select Sector SPDR",
+    "XLU": "Utilities Select Sector SPDR",
+    "XLB": "Materials Select Sector SPDR",
+    "XLRE": "Real Estate Select Sector SPDR",
+    "XLC": "Communication Services Select SPDR",
+    "KRE": "SPDR S&P Regional Banking ETF",
+    "XBI": "SPDR S&P Biotech ETF",
+    "ITA": "iShares U.S. Aerospace & Defense ETF",
+    # International & Emerging Markets
+    "VXUS": "Vanguard Total International Stock ETF",
+    "VEA": "Vanguard FTSE Developed Markets ETF",
+    "IEFA": "iShares Core MSCI EAFE ETF",
+    "VWO": "Vanguard FTSE Emerging Markets ETF",
+    "IEMG": "iShares Core MSCI Emerging Markets ETF",
+    "FXI": "iShares China Large-Cap ETF",
+    "EWJ": "iShares MSCI Japan ETF",
+    # Fixed Income / Bonds & Cash
+    "BND": "Vanguard Total Bond Market ETF",
+    "AGG": "iShares Core U.S. Aggregate Bond ETF",
+    "SGOV": "iShares 0-3 Month Treasury Bond ETF",
+    "SHY": "iShares 1-3 Year Treasury Bond ETF",
+    "IEF": "iShares 7-10 Year Treasury Bond ETF",
+    "TLT": "iShares 20+ Year Treasury Bond ETF",
+    "LQD": "iShares iBoxx Investment Grade Corp Bond",
+    "HYG": "iShares iBoxx High Yield Corp Bond",
+    "TIP": "iShares TIPS Bond ETF",
+    # Commodities & Real Assets
+    "GLD": "SPDR Gold Shares",
+    "IAU": "iShares Gold Trust",
+    "SLV": "iShares Silver Trust",
+    "USO": "United States Oil Fund",
+    "DBC": "Invesco DB Commodity Index Tracking",
+    "VNQ": "Vanguard Real Estate Index ETF",
+}
+
 SIGNAL_ORDER = [
     "STRONG BUY",
     "BUY (Accumulate)",
@@ -54,8 +130,46 @@ SIGNAL_ORDER = [
 ]
 
 
+def interpret_volatility(vol_pct):
+    """Returns regime label, expected daily move, and plain-English significance for 20-day annualized volatility."""
+    daily_move = vol_pct / np.sqrt(252)
+    if vol_pct < 15.0:
+        regime = "Low / Calm (<15%)"
+        short_meaning = f"Low risk (~±{daily_move:.2f}%/day); steady trend"
+        detailed_meaning = (
+            f"**Low Volatility Regime ({vol_pct:.2f}% annualized | ~±{daily_move:.2f}% expected daily move):** "
+            "Price swings are unusually calm and institutional accumulation/distribution is orderly. "
+            "Breakouts tend to be cleaner, and tighter stop-losses can be used without getting shaken out by random noise."
+        )
+    elif vol_pct < 25.0:
+        regime = "Moderate / Normal (15–25%)"
+        short_meaning = f"Normal swings (~±{daily_move:.2f}%/day); healthy liquidity"
+        detailed_meaning = (
+            f"**Moderate / Normal Volatility ({vol_pct:.2f}% annualized | ~±{daily_move:.2f}% expected daily move):** "
+            "Typical market behavior for established large-cap stocks and broad ETFs. "
+            "Standard position sizing works well, and pullbacks to the 20-day moving average are generally routine."
+        )
+    elif vol_pct < 40.0:
+        regime = "Elevated / Active (25–40%)"
+        short_meaning = f"Wide swings (~±{daily_move:.2f}%/day); use wider stops"
+        detailed_meaning = (
+            f"**Elevated Volatility ({vol_pct:.2f}% annualized | ~±{daily_move:.2f}% expected daily move):** "
+            "Above-average price turbulence—often driven by earnings reactions, sector rotation, or macro headlines. "
+            "Consider scaling in with smaller tranches and using wider stop-losses so normal intraday swings don't trigger premature exits."
+        )
+    else:
+        regime = "High / Turbulent (>40%)"
+        short_meaning = f"High risk (~±{daily_move:.2f}%/day); size down"
+        detailed_meaning = (
+            f"**High / Turbulent Volatility ({vol_pct:.2f}% annualized | ~±{daily_move:.2f}% expected daily move):** "
+            "Extreme price swings and heightened uncertainty. Both upside spikes and sharp drawdowns are amplified—reduce position sizes "
+            "and rely on limit orders rather than market orders."
+        )
+    return regime, short_meaning, detailed_meaning
+
+
 def evaluate_indicators(df):
-    """Computes technical indicators, 7-tier signals, holding horizon, and actionable price levels."""
+    """Computes technical indicators, 7-tier signals, holding horizon, volatility meaning, and actionable price levels."""
     close = df["Close"].squeeze().dropna()
 
     ma5 = close.rolling(5).mean()
@@ -96,6 +210,12 @@ def evaluate_indicators(df):
     rsi = rsi.mask((avg_loss == 0) & (avg_gain > 0), 100)
     rsi = rsi.mask((avg_gain == 0) & (avg_loss > 0), 0)
     rsi = rsi.mask((avg_gain == 0) & (avg_loss == 0), 50)
+
+    # 20-Day Annualized Volatility
+    daily_returns = close.pct_change()
+    ann_vol = daily_returns.rolling(20).std() * np.sqrt(252)
+    latest_vol_pct = float(ann_vol.iloc[-1]) * 100
+    vol_regime, vol_short, vol_detailed = interpret_volatility(latest_vol_pct)
 
     curr_price = float(close.iloc[-1])
     c_ma20 = float(ma20.iloc[-1])
@@ -209,7 +329,7 @@ def evaluate_indicators(df):
             short_action = f"Hold cautiously; protect with stop below ${support_level:.2f}"
         else:
             overall_signal = "HOLD (Consolidating)"
-            lean_note = "Indicators are evenly balanced—stock is trading sideways in a range."
+            lean_note = "Indicators are evenly balanced—asset is trading sideways in a range."
             short_action = f"Hold range (${pullback_entry:.2f}–${c_bb_up:.2f}); await breakout"
 
         horizon = "1–4 Weeks (Range-Bound / Awaiting Breakout)"
@@ -239,6 +359,7 @@ def evaluate_indicators(df):
         "macd_signal": macd_signal,
         "macd_hist": macd_hist,
         "rsi": rsi,
+        "ann_vol": ann_vol,
     }
 
     metrics_dict = {
@@ -246,6 +367,10 @@ def evaluate_indicators(df):
         "rsi": c_rsi,
         "ma20": c_ma20,
         "ma50": c_ma50,
+        "vol_pct": latest_vol_pct,
+        "vol_regime": vol_regime,
+        "vol_short": vol_short,
+        "vol_detailed": vol_detailed,
         "short_action": short_action,
     }
 
@@ -253,8 +378,8 @@ def evaluate_indicators(df):
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def scan_top_250_stocks(tickers):
-    """Downloads 6mo daily close prices in chunks to avoid rate limits and evaluates all tickers."""
+def scan_universe(tickers, name_map=None):
+    """Downloads 6mo daily close prices in chunks and evaluates all tickers."""
     chunk_size = 50
     all_close_frames = []
 
@@ -285,18 +410,21 @@ def scan_top_250_stocks(tickers):
                 try:
                     sig, score, hor, _, _, _, m = evaluate_indicators(pd.DataFrame({"Close": s_close}))
                     ret_1m = ((s_close.iloc[-1] / s_close.iloc[-21]) - 1) * 100 if len(s_close) >= 21 else 0.0
-                    results.append({
-                        "Ticker": t,
+                    row = {"Ticker": t}
+                    if name_map is not None:
+                        row["Fund Name"] = name_map.get(t, "")
+                    row.update({
                         "Signal": sig,
                         "Score": score,
                         "Price ($)": round(m["price"], 2),
                         "1M Return (%)": round(float(ret_1m), 2),
                         "RSI (14)": round(m["rsi"], 1),
-                        "MA20 ($)": round(m["ma20"], 2),
-                        "MA50 ($)": round(m["ma50"], 2),
+                        "Ann. Vol (%)": round(m["vol_pct"], 1),
+                        "Volatility Signifies": m["vol_short"],
                         "Suggested Horizon": hor,
                         "What To Do": m["short_action"],
                     })
+                    results.append(row)
                 except Exception:
                     continue
 
@@ -322,7 +450,7 @@ with tab1:
         if isinstance(hist_data.columns, pd.MultiIndex):
             hist_data.columns = hist_data.columns.get_level_values(0)
 
-        overall_signal, total_score, horizon, action_plan, breakdown, s, _ = evaluate_indicators(hist_data)
+        overall_signal, total_score, horizon, action_plan, breakdown, s, m = evaluate_indicators(hist_data)
 
         window_days = {"6mo": 126, "1y": 252, "2y": 504, "5y": len(hist_data)}[lookback]
         w_slice = slice(-window_days, None)
@@ -344,14 +472,16 @@ with tab1:
 
         st.dataframe(pd.DataFrame(breakdown), use_container_width=True, hide_index=True)
 
-        daily_returns = s["close"].pct_change()
-        ann_vol = daily_returns.rolling(20).std() * np.sqrt(252)
-
-        col1, col2, col3, col4 = st.columns(4)
+        # Top Metrics including Volatility Regime
+        col1, col2, col3, col4, col5 = st.columns(5)
         col1.metric("Latest Date", hist_data.index[-1].strftime("%Y-%m-%d"))
-        col2.metric("Current Price", f"${float(s['close'].iloc[-1]):.2f}")
-        col3.metric("Latest RSI (14)", f"{float(s['rsi'].iloc[-1]):.2f}")
-        col4.metric("20-Day Annualized Vol", f"{float(ann_vol.iloc[-1]) * 100:.2f}%")
+        col2.metric("Current Price", f"${m['price']:.2f}")
+        col3.metric("Latest RSI (14)", f"{m['rsi']:.2f}")
+        col4.metric("20-Day Ann. Vol", f"{m['vol_pct']:.2f}%")
+        col5.metric("Volatility Regime", m["vol_regime"].split(" (")[0])
+
+        # Explicit Volatility Significance Callout
+        st.warning(f"**What Volatility Signifies for {ticker}:** {m['vol_detailed']}")
 
         st.subheader("Price, Moving Averages & Bollinger Bands")
         fig1, ax1 = plt.subplots(figsize=(12, 5))
@@ -397,16 +527,19 @@ with tab1:
         plt.tight_layout()
         st.pyplot(fig2)
 
-        st.subheader("20-Day Annualized Volatility")
+        st.subheader("20-Day Annualized Volatility Over Time")
         fig3, ax3 = plt.subplots(figsize=(12, 4))
         ax3.plot(
-            ann_vol.iloc[w_slice] * 100,
+            s["ann_vol"].iloc[w_slice] * 100,
             label="20-day Annualized Volatility",
             color="orange",
         )
+        ax3.axhline(15, color="green", linestyle=":", label="Low/Normal Threshold (15%)")
+        ax3.axhline(25, color="blue", linestyle=":", label="Elevated Threshold (25%)")
+        ax3.axhline(40, color="red", linestyle=":", label="High/Turbulent Threshold (40%)")
         ax3.set_ylabel("Volatility (%)")
         ax3.set_xlabel("Date")
-        ax3.legend()
+        ax3.legend(loc="upper left")
         ax3.grid(True, linestyle="--", alpha=0.5)
         st.pyplot(fig3)
 
@@ -540,27 +673,29 @@ with tab2:
 with tab3:
     st.header("Top 250 U.S. Stocks — Signal Classification Screener")
     st.write(
-        "Scans the top 250 S&P 500 companies across all 5 technical indicators and sorts them into **Strong Buy**, **Buy**, **Hold (Bullish/Consolidating/Bearish)**, **Sell / Trim**, and **Strong Sell**."
+        "Scans the top 250 S&P 500 stocks across all 5 technical indicators, classifies them into Buy/Hold/Sell tiers, and interprets each stock's annualized volatility."
+    )
+    st.info(
+        "**Volatility Guide:** **<15%** = Low/Calm (steady trend, tighter stops) | **15–25%** = Moderate/Normal | **25–40%** = Elevated (wider swings, scale in) | **>40%** = High/Turbulent (size down, expect sharp moves)."
     )
 
     col_btn, col_search = st.columns([1, 2])
     with col_btn:
-        if st.button("Refresh Market Scan", use_container_width=True):
+        if st.button("Refresh Stock Scan", use_container_width=True):
             st.cache_data.clear()
     with col_search:
-        search_ticker = st.text_input("Quick Filter by Ticker (optional)", placeholder="e.g., NVDA, JPM, TSLA").upper().strip()
+        search_ticker = st.text_input("Filter Stocks by Ticker (optional)", placeholder="e.g., NVDA, JPM, TSLA").upper().strip()
 
-    with st.spinner("Scanning Top 250 Stocks (cached for 1 hour after first run)..."):
-        screener_df = scan_top_250_stocks(TOP_250_TICKERS)
+    with st.spinner("Scanning Top 250 Stocks (cached for 1 hour)..."):
+        screener_df = scan_universe(TOP_250_TICKERS)
 
     if screener_df.empty:
-        st.error("Unable to fetch market scan data right now. Please click 'Refresh Market Scan' in a moment.")
+        st.error("Unable to fetch stock scan data right now. Please click 'Refresh Stock Scan' in a moment.")
     else:
         if search_ticker:
             screener_df = screener_df[screener_df["Ticker"].str.contains(search_ticker)]
 
-        # Summary Count Metrics across all 7 tiers
-        st.subheader("Market Signal Distribution")
+        st.subheader("Stock Signal Distribution")
         m_cols = st.columns(7)
         for idx, sig_name in enumerate(SIGNAL_ORDER):
             count = int((screener_df["Signal"] == sig_name).sum())
@@ -569,7 +704,6 @@ with tab3:
 
         st.markdown("---")
 
-        # Categorized Sections for Every Signal Tier
         for sig_name in SIGNAL_ORDER:
             bucket_df = (
                 screener_df[screener_df["Signal"] == sig_name]
@@ -577,16 +711,67 @@ with tab3:
                 .reset_index(drop=True)
             )
             count = len(bucket_df)
-
-            # Expand actionable buckets by default
             default_open = sig_name in ["STRONG BUY", "BUY (Accumulate)", "SELL / TRIM", "STRONG SELL"]
 
             with st.expander(f"{sig_name} — {count} Stocks", expanded=default_open):
                 if bucket_df.empty:
                     st.write("No stocks currently fall into this category.")
                 else:
-                    st.dataframe(
-                        bucket_df,
-                        use_container_width=True,
-                        hide_index=True,
-                    )
+                    st.dataframe(bucket_df, use_container_width=True, hide_index=True)
+
+
+# ==========================================
+# PART 4: NOTABLE ETFS SCREENER
+# ==========================================
+with tab4:
+    st.header("Notable ETFs — Signal Classification Screener")
+    st.write(
+        "Scans major Broad Market, Tech/Semiconductor, Sector SPDR, Dividend, International, Bond, and Commodity ETFs into Buy, Hold, and Sell tiers."
+    )
+
+    col_etf_btn, col_etf_search = st.columns([1, 2])
+    with col_etf_btn:
+        if st.button("Refresh ETF Scan", use_container_width=True):
+            st.cache_data.clear()
+    with col_etf_search:
+        search_etf = st.text_input(
+            "Filter ETFs by Ticker or Name (optional)",
+            placeholder="e.g., QQQ, SCHD, Semiconductor, Gold, Treasury",
+        ).strip()
+
+    with st.spinner("Scanning Notable ETFs (cached for 1 hour)..."):
+        etf_df = scan_universe(list(NOTABLE_ETFS.keys()), name_map=NOTABLE_ETFS)
+
+    if etf_df.empty:
+        st.error("Unable to fetch ETF scan data right now. Please click 'Refresh ETF Scan' in a moment.")
+    else:
+        if search_etf:
+            mask = (
+                etf_df["Ticker"].str.contains(search_etf.upper(), na=False)
+                | etf_df["Fund Name"].str.contains(search_etf, case=False, na=False)
+            )
+            etf_df = etf_df[mask]
+
+        st.subheader("ETF Signal Distribution")
+        e_cols = st.columns(7)
+        for idx, sig_name in enumerate(SIGNAL_ORDER):
+            count = int((etf_df["Signal"] == sig_name).sum())
+            short_label = sig_name.replace("HOLD ", "HOLD\n")
+            e_cols[idx].metric(short_label, f"{count}")
+
+        st.markdown("---")
+
+        for sig_name in SIGNAL_ORDER:
+            bucket_etf_df = (
+                etf_df[etf_df["Signal"] == sig_name]
+                .sort_values(by="Score", ascending=False)
+                .reset_index(drop=True)
+            )
+            count = len(bucket_etf_df)
+            default_open = sig_name in ["STRONG BUY", "BUY (Accumulate)", "SELL / TRIM", "STRONG SELL"]
+
+            with st.expander(f"{sig_name} — {count} ETFs", expanded=default_open):
+                if bucket_etf_df.empty:
+                    st.write("No ETFs currently fall into this category.")
+                else:
+                    st.dataframe(bucket_etf_df, use_container_width=True, hide_index=True)
