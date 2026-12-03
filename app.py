@@ -1,3 +1,4 @@
+import time
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -7,34 +8,71 @@ import yfinance as yf
 st.set_page_config(page_title="Stock & Portfolio Dashboard", layout="wide")
 st.title("Stock Trend Analysis and Portfolio Performance Dashboard")
 
-tab1, tab2 = st.tabs(
-    ["Part 1: Individual Stock Analysis", "Part 2: Portfolio Performance"]
-)
+tab1, tab2, tab3 = st.tabs([
+    "Part 1: Individual Stock Analysis",
+    "Part 2: Portfolio Performance",
+    "Part 3: Top 250 Market Screener",
+])
+
+# Top 250 S&P 500 Stocks (by market cap / liquidity)
+TOP_250_TICKERS = [
+    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "BRK-B", "LLY", "AVGO", "TSLA",
+    "JPM", "WMT", "UNH", "XOM", "V", "MA", "PG", "JNJ", "COST", "ORCL",
+    "HD", "ABBV", "BAC", "KO", "MRK", "NFLX", "CRM", "CVX", "AMD", "PEP",
+    "TMO", "LIN", "ACN", "MCD", "ADBE", "CSCO", "ABT", "WFC", "GE", "DHR",
+    "QCOM", "INTU", "TXN", "PM", "IBM", "AMGN", "CAT", "VZ", "DIS", "NOW",
+    "ISRG", "NEE", "GS", "AMAT", "PFE", "SPGI", "RTX", "CMCSA", "UNP", "T",
+    "HON", "MS", "LOW", "AXP", "BKNG", "SYK", "BLK", "ELV", "COP", "TJX",
+    "LMT", "ETN", "VRTX", "C", "PGR", "BA", "BSX", "SCHW", "MU", "ADI",
+    "CB", "REGN", "MMC", "PLD", "MDT", "NKE", "DE", "UPS", "FI", "SBUX",
+    "BMY", "LRCX", "GILD", "CI", "AMT", "KLAC", "PANW", "SO", "ICE", "MO",
+    "MDLZ", "DUK", "SHW", "SNPS", "CL", "INTC", "ZTS", "CDNS", "WM", "EQIX",
+    "CME", "ITW", "APH", "CMG", "MCK", "EOG", "SLB", "TDG", "PH", "CVS",
+    "HCA", "MCO", "BDX", "NOC", "PYPL", "GD", "USB", "ORLY", "CSX", "TT",
+    "FCX", "MAR", "PNC", "CRWD", "CTAS", "NXPI", "EMR", "ECL", "CEG", "WELL",
+    "MMM", "ROP", "AJG", "TGT", "CARR", "MSI", "AON", "PCAR", "NSC", "APD",
+    "PSX", "FDX", "WMB", "MPC", "COF", "AZO", "ADSK", "GM", "CPRT", "OXY",
+    "PSA", "TRV", "F", "AFL", "HLT", "AIG", "DLR", "O", "SPG", "MET",
+    "SRE", "TFC", "ROST", "BK", "CCI", "JCI", "GWW", "URI", "FTNT", "NEM",
+    "KMB", "D", "ALL", "EW", "FIS", "AEP", "PCG", "DHI", "AMP", "VLO",
+    "LHX", "HUM", "TEL", "LEN", "CTVA", "KMI", "OKE", "PRU", "PAYX", "CMI",
+    "HES", "AME", "MPWR", "FANG", "STZ", "BKR", "ODFL", "KR", "FAST", "IDXX",
+    "IT", "MSCI", "YUM", "CTSH", "OTIS", "RSG", "EXC", "CBRE", "PEG", "GIS",
+    "GEHC", "VRSK", "SYY", "EL", "DOW", "XEL", "DD", "IR", "RCL", "EA",
+    "BIIB", "GLW", "MCHP", "HWM", "ED", "KDP", "DG", "HPQ", "ACGL", "XYL",
+    "ROK", "VMC", "MLM", "ETR", "WEC", "ON", "FICO", "NUE", "DAL", "TRGP"
+]
+
+SIGNAL_ORDER = [
+    "STRONG BUY",
+    "BUY (Accumulate)",
+    "HOLD (Bullish Lean)",
+    "HOLD (Consolidating)",
+    "HOLD (Bearish Lean)",
+    "SELL / TRIM",
+    "STRONG SELL",
+]
 
 
 def evaluate_indicators(df):
-    """Computes technical indicators, 5-tier signals, holding horizon, and actionable price levels."""
-    close = df["Close"].squeeze()
+    """Computes technical indicators, 7-tier signals, holding horizon, and actionable price levels."""
+    close = df["Close"].squeeze().dropna()
 
-    # Moving Averages
     ma5 = close.rolling(5).mean()
     ma20 = close.rolling(20).mean()
     ma50 = close.rolling(50).mean()
     ma100 = close.rolling(100).mean()
 
-    # Bollinger Bands (20-day, 2 std dev)
     bb_std = close.rolling(20).std()
     bb_upper = ma20 + (2 * bb_std)
     bb_lower = ma20 - (2 * bb_std)
 
-    # MACD (12, 26, 9)
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     macd = ema12 - ema26
     macd_signal = macd.ewm(span=9, adjust=False).mean()
     macd_hist = macd - macd_signal
 
-    # 14-day RSI (Wilder's method)
     delta = close.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
@@ -59,7 +97,6 @@ def evaluate_indicators(df):
     rsi = rsi.mask((avg_gain == 0) & (avg_loss > 0), 0)
     rsi = rsi.mask((avg_gain == 0) & (avg_loss == 0), 50)
 
-    # Latest scalar values
     curr_price = float(close.iloc[-1])
     c_ma20 = float(ma20.iloc[-1])
     c_ma50 = float(ma50.iloc[-1])
@@ -88,7 +125,7 @@ def evaluate_indicators(df):
     else:
         cross_sig, cross_score = "Neutral (0)", 0
 
-    # 3. RSI (14) - Expanded with momentum lean zones (55+ bullish lean, 45- bearish lean)
+    # 3. RSI (14)
     if c_rsi < 30:
         rsi_sig, rsi_score = "Oversold — Strong Buy (+2)", 2
     elif c_rsi > 70:
@@ -100,7 +137,7 @@ def evaluate_indicators(df):
     else:
         rsi_sig, rsi_score = "Neutral Range (0)", 0
 
-    # 4. MACD Momentum & Histogram Direction
+    # 4. MACD Momentum
     if c_macd > c_macd_sig and c_macd_hist > prev_macd_hist:
         macd_sig_label, macd_score = "Bullish & Rising (+1)", 1
     elif c_macd > c_macd_sig:
@@ -121,15 +158,14 @@ def evaluate_indicators(df):
 
     total_score = round(ma_score + cross_score + rsi_score + macd_score + bb_score, 1)
 
-    # Support & Resistance Levels for Actionable Plan
     support_level = min(c_ma20, c_ma50, c_bb_low)
     pullback_entry = max(c_bb_low, min(c_ma20, curr_price * 0.98))
     resistance_target = max(c_bb_up, curr_price * 1.05)
 
-    # 5-Tier Signal Classification + Detailed Action Plan
     if total_score >= 2.5:
         overall_signal = "STRONG BUY"
         horizon = "3–12 Months (Trend + Momentum Aligned)"
+        short_action = f"Buy/Add above ${c_ma20:.2f}; target ${resistance_target:.2f}"
         action_plan = [
             f"**If you don't own it:** Enter a full or starter position near **${curr_price:.2f}** (or scale in on dips toward **${pullback_entry:.2f}**).",
             f"**If you already own it:** Hold and let winners run; consider adding shares while price stays above the 20-day MA (**${c_ma20:.2f}**).",
@@ -138,6 +174,7 @@ def evaluate_indicators(df):
     elif total_score >= 1.0:
         overall_signal = "BUY (Accumulate)"
         horizon = "2–8 Weeks (Early Uptrend / Momentum Build)"
+        short_action = f"Scale in near ${curr_price:.2f}–${pullback_entry:.2f}; target ${c_bb_up:.2f}"
         action_plan = [
             f"**If you don't own it:** Dollar-cost average (buy 50% now around **${curr_price:.2f}**, 50% on a pullback to **${pullback_entry:.2f}**).",
             f"**If you already own it:** Hold existing shares; momentum favors upside as long as MACD stays above its signal line.",
@@ -146,6 +183,7 @@ def evaluate_indicators(df):
     elif total_score <= -2.5:
         overall_signal = "STRONG SELL"
         horizon = "Exit / Stay Out 3–12 Months"
+        short_action = f"Exit position; wait to reclaim ${c_ma20:.2f}"
         action_plan = [
             f"**If you own it:** Exit or significantly reduce position near **${curr_price:.2f}**—both trend and momentum are pointing down.",
             f"**If you don't own it:** Avoid catching a falling knife. Wait until price reclaims **${c_ma20:.2f}** (20-day MA) or RSI drops below 30.",
@@ -154,22 +192,25 @@ def evaluate_indicators(df):
     elif total_score <= -1.0:
         overall_signal = "SELL / TRIM"
         horizon = "2–6 Weeks (Bearish Momentum / Overextended)"
+        short_action = f"Trim profits; stop below ${c_ma20:.2f}"
         action_plan = [
             f"**If you own it:** Take partial profits or tighten stop-losses just below **${c_ma20:.2f}** (20-day MA).",
             f"**If you don't own it:** Stay patient on the sidelines; better risk/reward entry is likely near **${c_bb_low:.2f}**.",
             f"**Upgrade Trigger:** Signal improves to Hold/Buy if price closes back above **${max(c_ma20, c_ma50):.2f}**.",
         ]
     else:
-        # Granular Hold Guidance based on lean
         if total_score > 0:
             overall_signal = "HOLD (Bullish Lean)"
             lean_note = "Underlying trend is constructive, but price is mid-range without an immediate breakout trigger."
+            short_action = f"Hold; buy dips near ${pullback_entry:.2f} or breakout > ${c_bb_up:.2f}"
         elif total_score < 0:
             overall_signal = "HOLD (Bearish Lean)"
             lean_note = "Momentum is softening, though not yet in a confirmed breakdown."
+            short_action = f"Hold cautiously; protect with stop below ${support_level:.2f}"
         else:
             overall_signal = "HOLD (Consolidating)"
             lean_note = "Indicators are evenly balanced—stock is trading sideways in a range."
+            short_action = f"Hold range (${pullback_entry:.2f}–${c_bb_up:.2f}); await breakout"
 
         horizon = "1–4 Weeks (Range-Bound / Awaiting Breakout)"
         action_plan = [
@@ -200,7 +241,66 @@ def evaluate_indicators(df):
         "rsi": rsi,
     }
 
-    return overall_signal, total_score, horizon, action_plan, breakdown, series_dict
+    metrics_dict = {
+        "price": curr_price,
+        "rsi": c_rsi,
+        "ma20": c_ma20,
+        "ma50": c_ma50,
+        "short_action": short_action,
+    }
+
+    return overall_signal, total_score, horizon, action_plan, breakdown, series_dict, metrics_dict
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def scan_top_250_stocks(tickers):
+    """Downloads 6mo daily close prices in chunks to avoid rate limits and evaluates all tickers."""
+    chunk_size = 50
+    all_close_frames = []
+
+    for i in range(0, len(tickers), chunk_size):
+        batch = tickers[i : i + chunk_size]
+        raw = yf.download(
+            batch, period="6mo", auto_adjust=True, progress=False, threads=True
+        )
+        if not raw.empty:
+            if isinstance(raw.columns, pd.MultiIndex):
+                close_df = raw["Close"]
+            else:
+                close_df = raw[["Close"]].rename(columns={"Close": batch[0]})
+            all_close_frames.append(close_df)
+        time.sleep(0.4)
+
+    if not all_close_frames:
+        return pd.DataFrame()
+
+    combined_close = pd.concat(all_close_frames, axis=1)
+    combined_close = combined_close.loc[:, ~combined_close.columns.duplicated()]
+
+    results = []
+    for t in tickers:
+        if t in combined_close.columns:
+            s_close = combined_close[t].dropna()
+            if len(s_close) >= 101:
+                try:
+                    sig, score, hor, _, _, _, m = evaluate_indicators(pd.DataFrame({"Close": s_close}))
+                    ret_1m = ((s_close.iloc[-1] / s_close.iloc[-21]) - 1) * 100 if len(s_close) >= 21 else 0.0
+                    results.append({
+                        "Ticker": t,
+                        "Signal": sig,
+                        "Score": score,
+                        "Price ($)": round(m["price"], 2),
+                        "1M Return (%)": round(float(ret_1m), 2),
+                        "RSI (14)": round(m["rsi"], 1),
+                        "MA20 ($)": round(m["ma20"], 2),
+                        "MA50 ($)": round(m["ma50"], 2),
+                        "Suggested Horizon": hor,
+                        "What To Do": m["short_action"],
+                    })
+                except Exception:
+                    continue
+
+    return pd.DataFrame(results)
 
 
 # ==========================================
@@ -222,14 +322,11 @@ with tab1:
         if isinstance(hist_data.columns, pd.MultiIndex):
             hist_data.columns = hist_data.columns.get_level_values(0)
 
-        overall_signal, total_score, horizon, action_plan, breakdown, s = evaluate_indicators(hist_data)
+        overall_signal, total_score, horizon, action_plan, breakdown, s, _ = evaluate_indicators(hist_data)
 
         window_days = {"6mo": 126, "1y": 252, "2y": 504, "5y": len(hist_data)}[lookback]
         w_slice = slice(-window_days, None)
 
-        # ------------------------------------------
-        # COMPOSITE SIGNAL & ACTION PLAYBOOK
-        # ------------------------------------------
         st.subheader("Trading Signal & Action Plan")
         action_bullets = "\n".join([f"- {step}" for step in action_plan])
         banner_msg = (
@@ -247,7 +344,6 @@ with tab1:
 
         st.dataframe(pd.DataFrame(breakdown), use_container_width=True, hide_index=True)
 
-        # Top Metrics
         daily_returns = s["close"].pct_change()
         ann_vol = daily_returns.rolling(20).std() * np.sqrt(252)
 
@@ -257,7 +353,6 @@ with tab1:
         col3.metric("Latest RSI (14)", f"{float(s['rsi'].iloc[-1]):.2f}")
         col4.metric("20-Day Annualized Vol", f"{float(ann_vol.iloc[-1]) * 100:.2f}%")
 
-        # Chart 1: Moving Averages & Bollinger Bands
         st.subheader("Price, Moving Averages & Bollinger Bands")
         fig1, ax1 = plt.subplots(figsize=(12, 5))
         ax1.plot(s["close"].iloc[w_slice], label="Close Price", color="black", linewidth=1.5)
@@ -277,7 +372,6 @@ with tab1:
         ax1.set_title(f"{ticker} Trend & Volatility Envelope")
         st.pyplot(fig1)
 
-        # Chart 2: MACD & RSI Subplots
         st.subheader("Momentum Indicators: MACD & RSI (14)")
         fig2, axes = plt.subplots(
             2, 1, figsize=(12, 7), sharex=True, gridspec_kw={"height_ratios": [1, 1]}
@@ -303,7 +397,6 @@ with tab1:
         plt.tight_layout()
         st.pyplot(fig2)
 
-        # Chart 3: Annualized Volatility
         st.subheader("20-Day Annualized Volatility")
         fig3, ax3 = plt.subplots(figsize=(12, 4))
         ax3.plot(
@@ -421,12 +514,10 @@ with tab2:
             for t in tickers_list:
                 t_df = pd.DataFrame({"Close": port_prices[t]})
                 if len(t_df) >= 105:
-                    sig, _, hor, plan, _, _ = evaluate_indicators(t_df)
+                    sig, _, hor, _, _, _, m = evaluate_indicators(t_df)
                     signals.append(sig)
                     horizons.append(hor)
-                    # Extract concise first action item for table view
-                    clean_step = plan[1].replace("**", "") if len(plan) > 1 else plan[0].replace("**", "")
-                    next_steps.append(clean_step)
+                    next_steps.append(m["short_action"])
                 else:
                     signals.append("HOLD")
                     horizons.append("Need >105 trading days")
@@ -441,3 +532,61 @@ with tab2:
                 "Actionable Guidance": next_steps,
             })
             st.dataframe(summary_df, use_container_width=True)
+
+
+# ==========================================
+# PART 3: TOP 250 STOCKS SCREENER
+# ==========================================
+with tab3:
+    st.header("Top 250 U.S. Stocks — Signal Classification Screener")
+    st.write(
+        "Scans the top 250 S&P 500 companies across all 5 technical indicators and sorts them into **Strong Buy**, **Buy**, **Hold (Bullish/Consolidating/Bearish)**, **Sell / Trim**, and **Strong Sell**."
+    )
+
+    col_btn, col_search = st.columns([1, 2])
+    with col_btn:
+        if st.button("Refresh Market Scan", use_container_width=True):
+            st.cache_data.clear()
+    with col_search:
+        search_ticker = st.text_input("Quick Filter by Ticker (optional)", placeholder="e.g., NVDA, JPM, TSLA").upper().strip()
+
+    with st.spinner("Scanning Top 250 Stocks (cached for 1 hour after first run)..."):
+        screener_df = scan_top_250_stocks(TOP_250_TICKERS)
+
+    if screener_df.empty:
+        st.error("Unable to fetch market scan data right now. Please click 'Refresh Market Scan' in a moment.")
+    else:
+        if search_ticker:
+            screener_df = screener_df[screener_df["Ticker"].str.contains(search_ticker)]
+
+        # Summary Count Metrics across all 7 tiers
+        st.subheader("Market Signal Distribution")
+        m_cols = st.columns(7)
+        for idx, sig_name in enumerate(SIGNAL_ORDER):
+            count = int((screener_df["Signal"] == sig_name).sum())
+            short_label = sig_name.replace("HOLD ", "HOLD\n")
+            m_cols[idx].metric(short_label, f"{count}")
+
+        st.markdown("---")
+
+        # Categorized Sections for Every Signal Tier
+        for sig_name in SIGNAL_ORDER:
+            bucket_df = (
+                screener_df[screener_df["Signal"] == sig_name]
+                .sort_values(by="Score", ascending=False)
+                .reset_index(drop=True)
+            )
+            count = len(bucket_df)
+
+            # Expand actionable buckets by default
+            default_open = sig_name in ["STRONG BUY", "BUY (Accumulate)", "SELL / TRIM", "STRONG SELL"]
+
+            with st.expander(f"{sig_name} — {count} Stocks", expanded=default_open):
+                if bucket_df.empty:
+                    st.write("No stocks currently fall into this category.")
+                else:
+                    st.dataframe(
+                        bucket_df,
+                        use_container_width=True,
+                        hide_index=True,
+                    )
