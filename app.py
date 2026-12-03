@@ -13,7 +13,7 @@ tab1, tab2 = st.tabs(
 
 
 def evaluate_indicators(df):
-    """Computes technical indicators, individual signals, composite signal, and holding horizon."""
+    """Computes technical indicators, 5-tier signals, holding horizon, and actionable price levels."""
     close = df["Close"].squeeze()
 
     # Moving Averages
@@ -67,78 +67,123 @@ def evaluate_indicators(df):
     c_rsi = float(rsi.iloc[-1])
     c_macd = float(macd.iloc[-1])
     c_macd_sig = float(macd_signal.iloc[-1])
+    c_macd_hist = float(macd_hist.iloc[-1])
+    prev_macd_hist = float(macd_hist.iloc[-2])
     c_bb_up = float(bb_upper.iloc[-1])
     c_bb_low = float(bb_lower.iloc[-1])
 
     # 1. Short-Term MA Trend (MA20 vs MA50)
     if curr_price > c_ma20 > c_ma50:
-        ma_sig, ma_score = "BUY", 1
+        ma_sig, ma_score = "Bullish (+1)", 1
     elif curr_price < c_ma20 < c_ma50:
-        ma_sig, ma_score = "SELL", -1
+        ma_sig, ma_score = "Bearish (-1)", -1
     else:
-        ma_sig, ma_score = "HOLD", 0
+        ma_sig, ma_score = "Mixed / Neutral (0)", 0
 
     # 2. Golden / Death Cross (MA50 vs MA100)
     if c_ma50 > c_ma100:
-        cross_sig, cross_score = "BUY (Golden Cross)", 1
+        cross_sig, cross_score = "Golden Cross / Bullish (+1)", 1
     elif c_ma50 < c_ma100:
-        cross_sig, cross_score = "SELL (Death Cross)", -1
+        cross_sig, cross_score = "Death Cross / Bearish (-1)", -1
     else:
-        cross_sig, cross_score = "HOLD", 0
+        cross_sig, cross_score = "Neutral (0)", 0
 
-    # 3. RSI (14)
+    # 3. RSI (14) - Expanded with momentum lean zones (55+ bullish lean, 45- bearish lean)
     if c_rsi < 30:
-        rsi_sig, rsi_score = "BUY (Oversold)", 1
+        rsi_sig, rsi_score = "Oversold — Strong Buy (+2)", 2
     elif c_rsi > 70:
-        rsi_sig, rsi_score = "SELL (Overbought)", -1
+        rsi_sig, rsi_score = "Overbought — Strong Sell (-2)", -2
+    elif c_rsi >= 55:
+        rsi_sig, rsi_score = "Bullish Momentum (+0.5)", 0.5
+    elif c_rsi <= 45:
+        rsi_sig, rsi_score = "Weak Momentum (-0.5)", -0.5
     else:
-        rsi_sig, rsi_score = "HOLD (Neutral)", 0
+        rsi_sig, rsi_score = "Neutral Range (0)", 0
 
-    # 4. MACD Momentum
-    if c_macd > c_macd_sig:
-        macd_sig_label, macd_score = "BUY (Bullish Crossover)", 1
-    elif c_macd < c_macd_sig:
-        macd_sig_label, macd_score = "SELL (Bearish Crossover)", -1
+    # 4. MACD Momentum & Histogram Direction
+    if c_macd > c_macd_sig and c_macd_hist > prev_macd_hist:
+        macd_sig_label, macd_score = "Bullish & Rising (+1)", 1
+    elif c_macd > c_macd_sig:
+        macd_sig_label, macd_score = "Bullish but Slowing (+0.5)", 0.5
+    elif c_macd < c_macd_sig and c_macd_hist < prev_macd_hist:
+        macd_sig_label, macd_score = "Bearish & Falling (-1)", -1
     else:
-        macd_sig_label, macd_score = "HOLD", 0
+        macd_sig_label, macd_score = "Bearish but Recovering (-0.5)", -0.5
 
-    # 5. Bollinger Bands Mean Reversion
-    if curr_price <= c_bb_low:
-        bb_sig, bb_score = "BUY (At/Below Lower Band)", 1
-    elif curr_price >= c_bb_up:
-        bb_sig, bb_score = "SELL (At/Above Upper Band)", -1
+    # 5. Bollinger Band Position (%B)
+    bb_pct = (curr_price - c_bb_low) / (c_bb_up - c_bb_low) if (c_bb_up - c_bb_low) != 0 else 0.5
+    if bb_pct <= 0.15:
+        bb_sig, bb_score = "Near Lower Band — Buy Zone (+1)", 1
+    elif bb_pct >= 0.85:
+        bb_sig, bb_score = "Near Upper Band — Trim Zone (-1)", -1
     else:
-        bb_sig, bb_score = "HOLD (Inside Bands)", 0
+        bb_sig, bb_score = f"Mid-Channel ({bb_pct*100:.0f}%B) (0)", 0
 
-    total_score = ma_score + cross_score + rsi_score + macd_score + bb_score
+    total_score = round(ma_score + cross_score + rsi_score + macd_score + bb_score, 1)
 
-    # Overall Consensus & Suggested Holding Horizon
-    if total_score >= 2:
-        overall_signal = "BUY"
-        if cross_score == 1 and ma_score == 1:
-            horizon = "3–12 Months (Long-Term Trend Alignment)"
-        elif macd_score == 1:
-            horizon = "2–6 Weeks (Medium-Term Momentum)"
+    # Support & Resistance Levels for Actionable Plan
+    support_level = min(c_ma20, c_ma50, c_bb_low)
+    pullback_entry = max(c_bb_low, min(c_ma20, curr_price * 0.98))
+    resistance_target = max(c_bb_up, curr_price * 1.05)
+
+    # 5-Tier Signal Classification + Detailed Action Plan
+    if total_score >= 2.5:
+        overall_signal = "STRONG BUY"
+        horizon = "3–12 Months (Trend + Momentum Aligned)"
+        action_plan = [
+            f"**If you don't own it:** Enter a full or starter position near **${curr_price:.2f}** (or scale in on dips toward **${pullback_entry:.2f}**).",
+            f"**If you already own it:** Hold and let winners run; consider adding shares while price stays above the 20-day MA (**${c_ma20:.2f}**).",
+            f"**Risk & Target:** Watch **${resistance_target:.2f}** (Upper Bollinger Band) as initial upside target; set a trailing stop below **${c_ma50:.2f}** (50-day MA).",
+        ]
+    elif total_score >= 1.0:
+        overall_signal = "BUY (Accumulate)"
+        horizon = "2–8 Weeks (Early Uptrend / Momentum Build)"
+        action_plan = [
+            f"**If you don't own it:** Dollar-cost average (buy 50% now around **${curr_price:.2f}**, 50% on a pullback to **${pullback_entry:.2f}**).",
+            f"**If you already own it:** Hold existing shares; momentum favors upside as long as MACD stays above its signal line.",
+            f"**Risk & Target:** First resistance at **${c_bb_up:.2f}**; protect downside below **${support_level:.2f}**.",
+        ]
+    elif total_score <= -2.5:
+        overall_signal = "STRONG SELL"
+        horizon = "Exit / Stay Out 3–12 Months"
+        action_plan = [
+            f"**If you own it:** Exit or significantly reduce position near **${curr_price:.2f}**—both trend and momentum are pointing down.",
+            f"**If you don't own it:** Avoid catching a falling knife. Wait until price reclaims **${c_ma20:.2f}** (20-day MA) or RSI drops below 30.",
+            f"**Re-entry Watch:** Look for stabilization near lower support around **${c_bb_low:.2f}**.",
+        ]
+    elif total_score <= -1.0:
+        overall_signal = "SELL / TRIM"
+        horizon = "2–6 Weeks (Bearish Momentum / Overextended)"
+        action_plan = [
+            f"**If you own it:** Take partial profits or tighten stop-losses just below **${c_ma20:.2f}** (20-day MA).",
+            f"**If you don't own it:** Stay patient on the sidelines; better risk/reward entry is likely near **${c_bb_low:.2f}**.",
+            f"**Upgrade Trigger:** Signal improves to Hold/Buy if price closes back above **${max(c_ma20, c_ma50):.2f}**.",
+        ]
+    else:
+        # Granular Hold Guidance based on lean
+        if total_score > 0:
+            overall_signal = "HOLD (Bullish Lean)"
+            lean_note = "Underlying trend is constructive, but price is mid-range without an immediate breakout trigger."
+        elif total_score < 0:
+            overall_signal = "HOLD (Bearish Lean)"
+            lean_note = "Momentum is softening, though not yet in a confirmed breakdown."
         else:
-            horizon = "3–14 Trading Days (Short-Term Oversold Bounce)"
-    elif total_score <= -2:
-        overall_signal = "SELL"
-        if cross_score == -1 and ma_score == -1:
-            horizon = "Exit / Avoid for 3–12 Months (Long-Term Downtrend)"
-        elif macd_score == -1:
-            horizon = "Exit / Re-evaluate in 2–6 Weeks (Bearish Momentum)"
-        else:
-            horizon = "Trim / Short-Term Pullback (3–14 Trading Days)"
-    else:
-        overall_signal = "HOLD"
-        horizon = "1–4 Weeks (Wait for Indicator Confirmation)"
+            overall_signal = "HOLD (Consolidating)"
+            lean_note = "Indicators are evenly balanced—stock is trading sideways in a range."
+
+        horizon = "1–4 Weeks (Range-Bound / Awaiting Breakout)"
+        action_plan = [
+            f"**Why Hold:** {lean_note}",
+            f"**If you own it:** Keep holding—no urgent sell trigger yet. Place a protective stop just below **${support_level:.2f}**.",
+            f"**If you want to buy:** Don't chase at **${curr_price:.2f}**. Set a limit buy order near support at **${pullback_entry:.2f}**, OR wait for a confirmed breakout above **${c_bb_up:.2f}**.",
+        ]
 
     breakdown = [
-        {"Indicator": "Short-Term Trend (Price vs MA20/MA50)", "Value": f"${curr_price:.2f} / ${c_ma20:.2f} / ${c_ma50:.2f}", "Signal": ma_sig, "Typical Horizon": "1–3 Months"},
-        {"Indicator": "Long-Term Cross (MA50 vs MA100)", "Value": f"MA50: ${c_ma50:.2f} vs MA100: ${c_ma100:.2f}", "Signal": cross_sig, "Typical Horizon": "3–12+ Months"},
-        {"Indicator": "MACD (12, 26, 9)", "Value": f"MACD: {c_macd:.2f} vs Sig: {c_macd_sig:.2f}", "Signal": macd_sig_label, "Typical Horizon": "2–6 Weeks"},
-        {"Indicator": "14-Day RSI", "Value": f"{c_rsi:.2f}", "Signal": rsi_sig, "Typical Horizon": "1–2 Weeks"},
-        {"Indicator": "Bollinger Bands (20, 2)", "Value": f"Range: ${c_bb_low:.2f} – ${c_bb_up:.2f}", "Signal": bb_sig, "Typical Horizon": "3–10 Trading Days"},
+        {"Indicator": "Short-Term Trend (Price vs MA20/MA50)", "Current Reading": f"${curr_price:.2f} vs ${c_ma20:.2f} / ${c_ma50:.2f}", "Signal": ma_sig, "Horizon": "1–3 Months"},
+        {"Indicator": "Long-Term Cross (MA50 vs MA100)", "Current Reading": f"MA50: ${c_ma50:.2f} vs MA100: ${c_ma100:.2f}", "Signal": cross_sig, "Horizon": "3–12+ Months"},
+        {"Indicator": "MACD (12, 26, 9)", "Current Reading": f"MACD: {c_macd:.2f} | Sig: {c_macd_sig:.2f}", "Signal": macd_sig_label, "Horizon": "2–6 Weeks"},
+        {"Indicator": "14-Day RSI", "Current Reading": f"{c_rsi:.2f}", "Signal": rsi_sig, "Horizon": "1–2 Weeks"},
+        {"Indicator": "Bollinger Bands (20, 2)", "Current Reading": f"${c_bb_low:.2f} – ${c_bb_up:.2f}", "Signal": bb_sig, "Horizon": "3–10 Days"},
     ]
 
     series_dict = {
@@ -155,7 +200,7 @@ def evaluate_indicators(df):
         "rsi": rsi,
     }
 
-    return overall_signal, total_score, horizon, breakdown, series_dict
+    return overall_signal, total_score, horizon, action_plan, breakdown, series_dict
 
 
 # ==========================================
@@ -169,8 +214,6 @@ with tab1:
     )
 
     st.header(f"Individual Stock Analysis: {ticker}")
-
-    # Download enough history so MA100, MACD, and Wilder's RSI are fully warmed up
     hist_data = yf.download(ticker, period="5y", auto_adjust=True, progress=False)
 
     if hist_data.empty or len(hist_data) < 105:
@@ -179,26 +222,28 @@ with tab1:
         if isinstance(hist_data.columns, pd.MultiIndex):
             hist_data.columns = hist_data.columns.get_level_values(0)
 
-        overall_signal, total_score, horizon, breakdown, s = evaluate_indicators(hist_data)
+        overall_signal, total_score, horizon, action_plan, breakdown, s = evaluate_indicators(hist_data)
 
-        # Slice series for user-selected chart window
         window_days = {"6mo": 126, "1y": 252, "2y": 504, "5y": len(hist_data)}[lookback]
         w_slice = slice(-window_days, None)
 
         # ------------------------------------------
-        # COMPOSITE SIGNAL & HOLDING HORIZON BANNER
+        # COMPOSITE SIGNAL & ACTION PLAYBOOK
         # ------------------------------------------
-        st.subheader("Multi-Indicator Signal & Holding Horizon")
+        st.subheader("Trading Signal & Action Plan")
+        action_bullets = "\n".join([f"- {step}" for step in action_plan])
         banner_msg = (
-            f"### Overall Signal: **{overall_signal}** (Score: {total_score:+d} / 5)\n"
-            f"**Suggested Holding Horizon:** {horizon}"
+            f"### Signal: **{overall_signal}** (Composite Score: {total_score:+.1f} / 5.5)\n"
+            f"**Suggested Holding Horizon:** {horizon}\n\n"
+            f"**What To Do Next:**\n{action_bullets}"
         )
-        if overall_signal == "BUY":
+
+        if "BUY" in overall_signal:
             st.success(banner_msg)
-        elif overall_signal == "SELL":
+        elif "SELL" in overall_signal:
             st.error(banner_msg)
         else:
-            st.warning(banner_msg)
+            st.info(banner_msg)
 
         st.dataframe(pd.DataFrame(breakdown), use_container_width=True, hide_index=True)
 
@@ -238,7 +283,6 @@ with tab1:
             2, 1, figsize=(12, 7), sharex=True, gridspec_kw={"height_ratios": [1, 1]}
         )
 
-        # MACD
         axes[0].plot(s["macd"].iloc[w_slice], label="MACD (12, 26)", color="blue")
         axes[0].plot(s["macd_signal"].iloc[w_slice], label="Signal Line (9)", color="orange")
         hist_vals = s["macd_hist"].iloc[w_slice]
@@ -249,7 +293,6 @@ with tab1:
         axes[0].set_title(f"{ticker} MACD Momentum")
         axes[0].legend(loc="upper left")
 
-        # RSI
         axes[1].plot(s["rsi"].iloc[w_slice], label="RSI (14)", color="purple")
         axes[1].axhline(70, color="red", linestyle="--", label="Overbought (70)")
         axes[1].axhline(30, color="green", linestyle="--", label="Oversold (30)")
@@ -358,7 +401,7 @@ with tab2:
         ax_p1.grid(True, linestyle="--", alpha=0.5)
         st.pyplot(fig_p1)
 
-        col_left, col_right = st.columns([1, 1.4])
+        col_left, col_right = st.columns([1, 1.6])
 
         with col_left:
             st.subheader("Portfolio Allocation")
@@ -368,27 +411,33 @@ with tab2:
             st.pyplot(fig_p2)
 
         with col_right:
-            st.subheader("Individual Stock Signals & Horizons")
+            st.subheader("Individual Stock Signals & Actionable Next Steps")
             indiv_total_ret = (port_prices.iloc[-1] / port_prices.iloc[0] - 1) * 100
             indiv_ann_vol = port_daily_returns.std() * np.sqrt(252) * 100
 
             signals = []
             horizons = []
+            next_steps = []
             for t in tickers_list:
                 t_df = pd.DataFrame({"Close": port_prices[t]})
                 if len(t_df) >= 105:
-                    sig, _, hor, _, _ = evaluate_indicators(t_df)
+                    sig, _, hor, plan, _, _ = evaluate_indicators(t_df)
                     signals.append(sig)
                     horizons.append(hor)
+                    # Extract concise first action item for table view
+                    clean_step = plan[1].replace("**", "") if len(plan) > 1 else plan[0].replace("**", "")
+                    next_steps.append(clean_step)
                 else:
                     signals.append("HOLD")
                     horizons.append("Need >105 trading days")
+                    next_steps.append("Extend start date further back for full MA100 signal.")
 
             summary_df = pd.DataFrame({
                 "Weight (%)": (weights * 100).round(1),
-                "Total Return (%)": indiv_total_ret.round(2),
-                "Ann. Vol (%)": indiv_ann_vol.round(2),
+                "Return (%)": indiv_total_ret.round(2),
+                "Vol (%)": indiv_ann_vol.round(2),
                 "Signal": signals,
-                "Suggested Horizon": horizons,
+                "Horizon": horizons,
+                "Actionable Guidance": next_steps,
             })
             st.dataframe(summary_df, use_container_width=True)
